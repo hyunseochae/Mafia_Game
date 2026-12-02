@@ -1,0 +1,13 @@
+{
+  "name": "online-mafia-game",
+  "version": "1.0.0",
+  "private": true,
+  "description": "자동 사회자 온라인 마피아 게임 (최대 30명)",
+  "engines": { "node": ">=18" },
+  "scripts": {
+    "build": "npm install --include=dev --prefix client && npm install --include=dev --prefix server && npm run build --prefix client && npm run build --prefix server",
+    "start": "node server/dist/index.js",
+    "dev:server": "npm run dev --prefix server",
+    "dev:client": "npm run dev --prefix client"
+  }
+}
