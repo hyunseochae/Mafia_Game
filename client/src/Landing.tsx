@@ -21,8 +21,8 @@ export default function Landing({ connected, notify }: { connected: boolean; not
   return (
     <div className="landing">
       <div className="card landing-card">
-        <h1>🎭 온라인 마피아</h1>
-        <p className="muted">자동 사회자가 진행하는 최대 30인 마피아 게임</p>
+        <h1 className="logo">MAFIA</h1>
+        <p className="muted">도시가 잠들면, 그들이 깨어난다.</p>
         <label>닉네임</label>
         <input value={nick} maxLength={12} onChange={(e) => setNick(e.target.value)} placeholder="닉네임 (최대 12자)" />
         <button className="primary" disabled={!connected || busy} onClick={() => go('room:create')}>

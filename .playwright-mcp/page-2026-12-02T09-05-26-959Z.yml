@@ -1,0 +1,13 @@
+- generic [ref=e3]:
+  - generic [ref=e4]: 연결이 끊어졌습니다. 재접속 중…
+  - generic [ref=e6]:
+    - heading "MAFIA" [level=1] [ref=e7]
+    - paragraph [ref=e8]: 도시가 잠들면, 그들이 깨어난다.
+    - generic [ref=e9]: 닉네임
+    - textbox "닉네임 (최대 12자)" [ref=e10]
+    - button "새 방 만들기" [disabled] [ref=e11]
+    - generic [ref=e12]: 또는
+    - generic [ref=e13]: 방 코드
+    - textbox "ABCD" [ref=e14]
+    - button "방 입장" [disabled] [ref=e15]
+    - paragraph [ref=e16]: 서버에 연결하는 중…
