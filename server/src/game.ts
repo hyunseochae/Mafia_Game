@@ -64,7 +64,7 @@ interface Room {
 }
 
 const MIN_PLAYERS = Number(process.env.MIN_PLAYERS) || 5;
-const MAX_PLAYERS = 30;
+const MAX_PLAYERS = 40;
 const AFK_MS = 90_000;
 const LOBBY_AFK_MS = 60_000;
 const ROLE_KO: Record<Role, string> = { citizen: '시민', mafia: '마피아', police: '경찰', doctor: '의사' };
@@ -76,8 +76,8 @@ const DEFAULTS: Settings = {
 };
 
 export function autoCounts(n: number) {
-  const mafia = n <= 5 ? 1 : n <= 8 ? 2 : n <= 12 ? 3 : n <= 16 ? 4 : n <= 22 ? 5 : n <= 26 ? 6 : 7;
-  const special = n <= 14 ? 1 : n <= 24 ? 2 : 3;
+  const mafia = n <= 5 ? 1 : n <= 8 ? 2 : n <= 12 ? 3 : n <= 16 ? 4 : n <= 22 ? 5 : n <= 26 ? 6 : n <= 30 ? 7 : n <= 35 ? 8 : 9;
+  const special = n <= 14 ? 1 : n <= 24 ? 2 : n <= 30 ? 3 : 4;
   return { mafia, police: special, doctor: special };
 }
 
