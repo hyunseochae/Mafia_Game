@@ -29,7 +29,8 @@ export interface GameState {
   finalVoted: string[]; myFinal: boolean | null;
   skipCount: number; extendCount: number; mySkip: boolean; myExtend: boolean; aliveCount: number;
   writable: Channel[]; seanceWith: string | null;
-  nightStep: NightStep | null; nightSteps: NightStep[]; winner: 'citizen' | 'mafia' | null;
+  nightStep: NightStep | null; nightSteps: NightStep[];
+  nightReady: boolean; nightReadyCount: [number, number] | null; winner: 'citizen' | 'mafia' | null;
   nightResult: 'killed' | 'saved' | 'quiet' | null;
   minPlayers: number; maxPlayers: number;
   plan: { mafia: number; police: number; doctor: number; medium: number; politician: number; lover: number };

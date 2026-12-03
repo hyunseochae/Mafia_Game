@@ -43,6 +43,7 @@ function NightFlow({ s, chat }: { s: GameState; chat: Msg[] }) {
           {done ? '✅ 선택 완료 — 바꾸려면 다른 사람을 누르세요' : `👉 당신의 차례: ${ROLE_ACTION[mine!]}`}
         </div>
       )}
+      {myIdx >= 0 && myIdx === cur && mine !== 'medium' && done && <ReadyButton s={s} label="⏩ 다 골랐어요 — 다음으로 넘기기" />}
       {myIdx >= 0 && myIdx > cur && <div className="nf-mine wait talk">😴 눈을 감고 기다리세요. {curTitle}의 차례가 끝나면 당신의 차례가 옵니다.</div>}
       {myIdx >= 0 && myIdx < cur && <div className="nf-mine wait">✅ 당신의 차례는 끝났습니다. 눈을 감고 기다리세요.</div>}
       {mine === 'medium' && myIdx < 0 && <div className="nf-mine wait">🔮 아직 부를 수 있는 영혼이 없습니다. 누군가 죽으면 밤에 그 사람과 대화할 수 있습니다.</div>}
@@ -50,6 +51,17 @@ function NightFlow({ s, chat }: { s: GameState; chat: Msg[] }) {
       {(!mine || mine === 'citizen' || mine === 'politician') && !peer && <div className="nf-mine wait">😴 당신은 밤에 할 일이 없습니다. 눈을 감고 기다리세요.</div>}
       {((mine === 'medium' && myIdx === cur) || (!s.alive && peer)) && <Seance s={s} chat={chat} />}
     </div>
+  );
+}
+
+// 밤 차례를 기다리지 않고 넘기는 버튼. 같은 직업 전원이 눌러야 넘어간다.
+function ReadyButton({ s, label }: { s: GameState; label: string }) {
+  const [n, total] = s.nightReadyCount ?? [0, 1];
+  if (s.nightReady) return <div className="nf-ready waiting">⏳ 넘기기를 눌렀습니다. 같은 직업의 다른 사람을 기다리는 중… ({n}/{total})</div>;
+  return (
+    <button className="nf-ready primary" onClick={() => socket.emit('night:ready', {})}>
+      {label}{total > 1 ? ` (${n}/${total})` : ''}
+    </button>
   );
 }
 
@@ -81,6 +93,7 @@ function Seance({ s, chat }: { s: GameState; chat: Msg[] }) {
           ))}
         </div>
       )}
+      {isMedium && <ReadyButton s={s} label="⏩ 교신 끝내기 — 다음으로 넘기기" />}
       {peer && (
         <>
           <div className="seance-msgs" ref={box}>

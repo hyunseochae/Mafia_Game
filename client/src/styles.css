@@ -266,3 +266,7 @@ input:focus, select:focus { outline: none; border-color: var(--accent); box-shad
 .res-team.mafia .res-role { color: #f0a0a4; font-weight: 700; }
 .res-life { font-size: .8rem; color: #8fd4a4; white-space: nowrap; width: 4.2em; text-align: right; }
 .res-row.dead .res-life { color: var(--muted); } .res-row.dead .res-nick { opacity: .6; text-decoration: line-through; }
+
+/* 밤 차례 넘기기 버튼 */
+.nf-ready { display: block; width: 100%; margin-top: 8px; padding: 10px; font-size: 1rem; font-weight: 700; text-align: center; }
+.nf-ready.waiting { border: 1px dashed var(--line); border-radius: 3px; color: var(--muted); font-weight: 400; }

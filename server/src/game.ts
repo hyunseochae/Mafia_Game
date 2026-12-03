@@ -69,6 +69,7 @@ interface Room {
   nightResult: 'killed' | 'saved' | 'quiet' | null;
   nightStep: NightStep | null;   // 밤에 지금 눈을 뜬 직업
   nightQueue: NightStep[];       // 아직 차례가 오지 않은 직업
+  nightReady: Set<string>;       // 이번 차례에서 "다 골랐어요"를 누른 사람
   createdAt: number;
 }
 
@@ -292,6 +293,8 @@ export function registerGame(io: Server) {
       seanceWith: seancePeer(room, p)?.id ?? null,
       nightStep: room.phase === 'night' ? room.nightStep : null,
       nightSteps: nightSteps(room),
+      nightReady: room.nightReady.has(p.id),
+      nightReadyCount: night && p.role === room.nightStep ? [stepActors(room).filter((x) => room.nightReady.has(x.id)).length, stepActors(room).length] : null,
       winner: room.winner,
       nightResult: room.phase === 'morning' ? room.nightResult : null,
       minPlayers: MIN_PLAYERS,
@@ -431,15 +434,23 @@ export function registerGame(io: Server) {
     police: '🔍 경찰은 눈을 뜨세요. 조사할 사람을 고르세요.',
     medium: '🔮 영매는 눈을 뜨세요. 대화할 영혼을 부르세요.',
   };
+  // 지금 차례인 직업의 살아 있는 사람들
+  const stepActors = (room: Room) => room.players.filter((p) => p.alive && p.connected && p.role === room.nightStep);
+
   function nextNightStep(room: Room) {
     const prev = room.nightStep;
+    room.nightReady.clear();
     const next = room.nightQueue.shift();
     if (!next) { room.nightStep = null; return resolveNight(room); }
     room.nightStep = next;
     sys(room, `${prev ? `${STEP_KO[prev]}는 눈을 감으세요. ` : ''}${STEP_DO[next]}`.replace('경찰는', '경찰은'), 'info');
     const t = room.settings.nightTime;
     // 마피아(상의)와 영매(대화)는 밤 시간 전체, 의사·경찰은 고르기만 하면 되니 절반
-    startPhase(room, 'night', next === 'mafia' || next === 'medium' ? t : Math.max(10, Math.round(t / 2)));
+    let secs = next === 'mafia' || next === 'medium' ? t : Math.max(10, Math.round(t / 2));
+    // 그 직업이 아무도 없으면(사망·이탈) 누군가 고르고 넘긴 것처럼 5~10초 뒤에 끝낸다.
+    // 끝까지 기다리게 두면 "넘기는 사람이 없다 = 죽었다"가 들통난다.
+    if (!stepActors(room).length) secs = Math.min(secs, 5 + randomInt(6));
+    startPhase(room, 'night', secs);
   }
 
   function resolveNight(room: Room) {
@@ -672,7 +683,7 @@ export function registerGame(io: Server) {
         mafiaVotes: new Map(), policeTargets: new Map(), doctorTargets: new Map(), seance: new Map(),
         nomVotes: new Map(), nominee: null, finalVotes: new Map(),
         skipVotes: new Set(), extendVotes: new Set(), extensions: 0,
-        winner: null, nightResult: null, nightStep: null, nightQueue: [], createdAt: Date.now(),
+        winner: null, nightResult: null, nightStep: null, nightQueue: [], nightReady: new Set(), createdAt: Date.now(),
       };
       rooms.set(room.code, room);
       sessions.set(p.token, { code: room.code, pid: p.id });
@@ -778,6 +789,7 @@ export function registerGame(io: Server) {
       if (!c || c.room.phase !== 'night' || !c.p.alive) return done(cb, { ok: false });
       const { room, p } = c;
       if (p.role !== room.nightStep) return done(cb, { ok: false, error: '아직 당신의 차례가 아닙니다.' });
+      room.nightReady.delete(p.id);   // 대상을 바꾸면 "넘기기"는 다시 눌러야 한다
       if (p.role === 'medium') {
         // 영매: 죽은 사람 한 명을 불러 둘이서만 대화한다
         const prev = findP(room, room.seance.get(p.id));
@@ -814,6 +826,21 @@ export function registerGame(io: Server) {
       if (p.role === 'mafia') room.players.filter((x) => x.role === 'mafia').forEach((x) => sendState(room, x));
       else sendState(room, p);
       done(cb, { ok: true });
+    });
+
+    // 다 골랐으면 남은 시간을 기다리지 않고 다음 차례로 넘긴다 (그 직업 전원이 눌러야 넘어감)
+    socket.on('night:ready', (_d, cb) => {
+      const c = ctx(socket);
+      if (!c || c.room.phase !== 'night' || !c.p.alive || c.p.role !== c.room.nightStep) return done(cb, { ok: false });
+      const { room, p } = c;
+      const chosen = p.role === 'mafia' ? room.mafiaVotes.has(p.id) : p.role === 'police' ? room.policeTargets.has(p.id)
+        : p.role === 'doctor' ? room.doctorTargets.has(p.id) : true;
+      if (!chosen) return done(cb, { ok: false, error: '먼저 대상을 고르세요.' });
+      room.nightReady.add(p.id);
+      done(cb, { ok: true });
+      const actors = stepActors(room);
+      if (actors.every((x) => room.nightReady.has(x.id))) { clearTimer(room); return nextNightStep(room); }
+      actors.forEach((x) => sendState(room, x));
     });
 
     socket.on('vote:nominate', (data: { target?: string | null }) => {
