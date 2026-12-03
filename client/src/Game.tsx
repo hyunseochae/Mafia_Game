@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { CSSProperties, MutableRefObject } from 'react';
 import { socket } from './socket';
-import type { GameState, Msg, PlayerView } from './types';
+import type { GameState, Msg, PlayerView, Role } from './types';
 import { PHASE_KO, ROLE_DESC, ROLE_ICON, ROLE_KO, playerColor } from './types';
 import Chat from './Chat';
 
@@ -9,44 +9,98 @@ const NIGHT_STEPS = [
   { role: 'mafia' as const, icon: '🔪', title: '마피아', desc: '한 명을 골라 제거' },
   { role: 'doctor' as const, icon: '💉', title: '의사', desc: '한 명을 골라 보호' },
   { role: 'police' as const, icon: '🔍', title: '경찰', desc: '한 명을 골라 조사' },
+  { role: 'medium' as const, icon: '🔮', title: '영매', desc: '영혼 한 명과 대화' },
 ];
 const ROLE_ACTION: Record<string, string> = {
   mafia: '🔪 제거할 사람을 고르세요 (공격)',
   doctor: '💉 살릴 사람을 고르세요 (보호) — 마피아 지목이 아닙니다!',
   police: '🔍 조사할 사람을 고르세요 (마피아인지 확인)',
-  medium: '🔮 대화할 영혼(사망한 사람)을 고르세요',
 };
 
-function NightFlow({ s }: { s: GameState }) {
-  const steps = NIGHT_STEPS.filter((st) => s.plan[st.role] > 0);
+function NightFlow({ s, chat }: { s: GameState; chat: Msg[] }) {
+  const steps = NIGHT_STEPS.filter((st) => s.nightSteps.includes(st.role));
+  const cur = steps.findIndex((st) => st.role === s.nightStep);
   const mine = s.alive ? s.myRole : null;
+  const myIdx = steps.findIndex((st) => st.role === mine);
   const done = s.myTarget != null;
   const peer = s.players.find((p) => p.id === s.seanceWith);
-  const noGhost = mine === 'medium' && !s.players.some((p) => !p.alive && p.connected);
+  const curTitle = steps[cur]?.title ?? '';
   return (
     <div className="card nightflow">
       <h2>🌙 밤의 진행</h2>
       <div className="nf-steps">
         {steps.map((st, i) => (
-          <div key={st.role} className={`nf-step ${mine === st.role ? 'mine' : ''}`}>
+          <div key={st.role} className={`nf-step ${mine === st.role ? 'mine' : ''} ${i === cur ? 'active' : i < cur ? 'past' : ''}`}>
             <div className="nf-icon">{st.icon}</div>
-            <div><b>{i + 1}. {st.title}</b><br /><span>{st.desc}</span></div>
+            <div><b>{i + 1}. {st.title}</b><br /><span>{i === cur ? '👁 눈을 뜸' : i < cur ? '끝남' : st.desc}</span></div>
           </div>
         ))}
         <div className="nf-step"><div className="nf-icon">☀️</div><div><b>아침</b><br /><span>결과 발표</span></div></div>
       </div>
-      <p className="muted nf-note">모든 직업이 동시에 선택하고, 시간이 끝나면 한꺼번에 결과가 발표됩니다.</p>
-      {mine && ROLE_ACTION[mine] && !noGhost && (
+      <p className="muted nf-note">한 직업씩 차례대로 눈을 뜹니다. 지금은 <b>{curTitle}</b>의 차례입니다.</p>
+      {myIdx >= 0 && myIdx === cur && mine !== 'medium' && (
         <div className={`nf-mine ${mine} ${done ? 'done' : ''}`}>
-          {!done ? `👉 당신의 차례: ${ROLE_ACTION[mine]}`
-            : mine === 'medium' ? `✅ ${peer?.nick ?? ''}님의 영혼과 연결됨 — 채팅의 "보낼 곳"에서 🔮 교신을 누르세요`
-            : '✅ 선택 완료 — 바꾸려면 다른 사람을 누르세요'}
+          {done ? '✅ 선택 완료 — 바꾸려면 다른 사람을 누르세요' : `👉 당신의 차례: ${ROLE_ACTION[mine!]}`}
         </div>
       )}
-      {noGhost && <div className="nf-mine wait">🔮 아직 부를 수 있는 영혼이 없습니다. 누군가 죽으면 밤에 그 사람과 대화할 수 있습니다.</div>}
-      {!s.alive && peer && <div className="nf-mine wait talk">🔮 영매 {peer.nick}님이 당신을 불렀습니다. 채팅의 "보낼 곳"에서 🔮 교신을 누르세요.</div>}
+      {myIdx >= 0 && myIdx > cur && <div className="nf-mine wait talk">😴 눈을 감고 기다리세요. {curTitle}의 차례가 끝나면 당신의 차례가 옵니다.</div>}
+      {myIdx >= 0 && myIdx < cur && <div className="nf-mine wait">✅ 당신의 차례는 끝났습니다. 눈을 감고 기다리세요.</div>}
+      {mine === 'medium' && myIdx < 0 && <div className="nf-mine wait">🔮 아직 부를 수 있는 영혼이 없습니다. 누군가 죽으면 밤에 그 사람과 대화할 수 있습니다.</div>}
       {mine === 'lover' && <div className="nf-mine wait talk">💕 밤 동안 연인과 둘만 대화할 수 있습니다. 채팅의 "보낼 곳"에서 💕 연인을 누르세요.</div>}
-      {(!mine || mine === 'citizen' || mine === 'politician') && !(!s.alive && peer) && <div className="nf-mine wait">😴 당신은 밤에 할 일이 없습니다. 눈을 감고 기다리세요.</div>}
+      {(!mine || mine === 'citizen' || mine === 'politician') && !peer && <div className="nf-mine wait">😴 당신은 밤에 할 일이 없습니다. 눈을 감고 기다리세요.</div>}
+      {((mine === 'medium' && myIdx === cur) || (!s.alive && peer)) && <Seance s={s} chat={chat} />}
+    </div>
+  );
+}
+
+// 영매 교신 창: 영혼을 고르고 그 자리에서 바로 대화한다 (채팅창의 "보낼 곳"을 건드릴 필요 없음)
+function Seance({ s, chat }: { s: GameState; chat: Msg[] }) {
+  const [text, setText] = useState('');
+  const box = useRef<HTMLDivElement>(null);
+  const peer = s.players.find((p) => p.id === s.seanceWith);
+  const isMedium = s.alive;
+  const ghosts = s.players.filter((p) => !p.alive && p.connected);
+  const msgs = peer ? chat.filter((m) => m.channel === 'seance' && (m.fromId === peer.id || m.to === peer.id)) : [];
+  useEffect(() => { if (box.current) box.current.scrollTop = box.current.scrollHeight; }, [msgs.length]);
+  const send = () => {
+    if (!text.trim() || !peer) return;
+    socket.emit('chat:send', { channel: 'seance', text });
+    setText('');
+  };
+  return (
+    <div className="seance">
+      <div className="seance-head">
+        {isMedium ? '🔮 대화할 영혼을 고르세요' : `🔮 영매 ${peer?.nick ?? ''}님이 당신을 불렀습니다`}
+      </div>
+      {isMedium && (
+        <div className="seance-ghosts">
+          {ghosts.map((g) => (
+            <button key={g.id} className={g.id === peer?.id ? 'on' : ''} onClick={() => socket.emit('night:action', { target: g.id })}>
+              👻 {g.nick}
+            </button>
+          ))}
+        </div>
+      )}
+      {peer && (
+        <>
+          <div className="seance-msgs" ref={box}>
+            {msgs.length === 0 && <div className="muted">{isMedium ? `${peer.nick}님의 영혼과 연결되었습니다. 말을 걸어 보세요.` : '영매와 연결되었습니다. 둘만 보이는 대화입니다.'}</div>}
+            {msgs.map((m) => (
+              <div key={m.id} className={`msg ${m.fromId === s.me ? 'mine' : ''}`}>
+                <b style={{ color: playerColor(s.players, m.fromId) }}>{m.from}</b> {m.text}
+              </div>
+            ))}
+          </div>
+          <div className="chat-input to-seance">
+            <input
+              value={text} maxLength={200} autoFocus placeholder={isMedium ? `${peer.nick}님의 영혼에게…` : '영매에게…'}
+              onChange={(e) => setText(e.target.value)}
+              onKeyDown={(e) => e.key === 'Enter' && !e.nativeEvent.isComposing && send()}
+            />
+            <button onClick={send}>전송</button>
+          </div>
+        </>
+      )}
     </div>
   );
 }
@@ -85,10 +139,49 @@ function RoleGuide({ s }: { s: GameState }) {
       <h2>📖 게임 진행 안내</h2>
       <p><b>게임이 시작되면 바로 첫 번째 밤</b>이 시작됩니다. (낮 → 밤 순서로 반복)</p>
       <div className="guide-flow">
-        {['🌙 밤: 마피아→의사→경찰 행동', '☀️ 아침: 결과 발표', ...DAY_FLOW.slice(0, 4)].map((t, i) => <span key={i} className="gf">{t}</span>)}
+        {['🌙 밤: 마피아→의사→경찰 순서로 눈을 뜸', '☀️ 아침: 결과 발표', ...DAY_FLOW.slice(0, 4)].map((t, i) => <span key={i} className="gf">{t}</span>)}
       </div>
       <p className="guide-me">{ROLE_ICON[role]} <b>{ROLE_KO[role]}</b> — {when[role]}</p>
       <p className="muted">낮에는 모두 토론 → 의심되는 사람 지목 → 변론 → 찬반 투표로 처형합니다.</p>
+    </div>
+  );
+}
+
+// 게임 종료 화면: 팀별로 누가 어떤 직업이었는지 한눈에 보여 준다
+const ROLE_ORDER: Role[] = ['mafia', 'police', 'doctor', 'medium', 'politician', 'lover', 'citizen'];
+function Results({ s }: { s: GameState }) {
+  const sorted = [...s.players].sort((a, b) => ROLE_ORDER.indexOf(a.role ?? 'citizen') - ROLE_ORDER.indexOf(b.role ?? 'citizen'));
+  const teams = [
+    { key: 'mafia' as const, title: '😈 마피아 팀', list: sorted.filter((p) => p.role === 'mafia') },
+    { key: 'citizen' as const, title: '🛡️ 시민 팀', list: sorted.filter((p) => p.role !== 'mafia') },
+  ];
+  if (s.winner === 'citizen') teams.reverse();
+  const myTeam = s.myRole === 'mafia' ? 'mafia' : 'citizen';
+  return (
+    <div className="card results">
+      <h2 className={`res-title ${s.winner}`}>{s.winner === 'citizen' ? '🎉 시민 팀 승리!' : '😈 마피아 팀 승리!'}</h2>
+      <p className="res-me">{myTeam === s.winner ? '🏆 당신의 팀이 이겼습니다' : '💀 당신의 팀이 졌습니다'}</p>
+      {teams.map((t) => (
+        <div key={t.key} className={`res-team ${t.key} ${t.key === s.winner ? 'win' : 'lose'}`}>
+          <div className="res-team-head">
+            <b>{t.title}</b> <span className="muted">{t.list.length}명</span>
+            <span className={`res-tag ${t.key === s.winner ? 'win' : ''}`}>{t.key === s.winner ? '승리' : '패배'}</span>
+          </div>
+          <div className="res-list">
+            {t.list.map((p) => (
+              <div key={p.id} className={`res-row ${p.alive ? '' : 'dead'} ${p.id === s.me ? 'me' : ''}`}>
+                <span className="res-icon">{ROLE_ICON[p.role ?? 'citizen']}</span>
+                <span className="res-nick" style={{ color: playerColor(s.players, p.id) }}>{p.nick}{p.id === s.me && ' (나)'}</span>
+                <span className="res-role">{ROLE_KO[p.role ?? 'citizen']}</span>
+                <span className="res-life">{p.alive ? '생존' : '💀 사망'}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      ))}
+      {s.hostId === s.me
+        ? <button className="primary" onClick={() => socket.emit('game:lobby')}>대기실로 돌아가기</button>
+        : <p className="muted">방장이 대기실로 돌아가기를 기다리는 중…</p>}
     </div>
   );
 }
@@ -138,7 +231,7 @@ export default function Game({ s, chat, offset, onLeave }: Props) {
   const sizeCls = twoRings ? (n <= 28 ? 'l' : 'xl') : n <= 8 ? 's' : 'm';
 
   // 자리 클릭으로 타겟팅이 가능한 모드
-  const nightActor = s.phase === 'night' && s.alive && (s.myRole === 'mafia' || s.myRole === 'police' || s.myRole === 'doctor' || s.myRole === 'medium');
+  const nightActor = s.phase === 'night' && s.alive && !!s.myRole && s.myRole === s.nightStep;
   const nominating = s.phase === 'nominate' && s.alive;
   const targeting = nightActor || nominating;
 
@@ -178,10 +271,10 @@ export default function Game({ s, chat, offset, onLeave }: Props) {
     switch (s.phase) {
       case 'roles': return '자신의 직업을 확인하세요.';
       case 'night':
-        if (s.myRole === 'mafia') return '🔪 [마피아] 제거할 대상을 선택하세요. (마피아 채팅으로 상의)';
-        if (s.myRole === 'police') return '🔍 [경찰] 조사할 대상을 선택하세요. (보호 아님, 조사입니다)';
-        if (s.myRole === 'doctor') return '💉 [의사] 살릴(보호할) 대상을 선택하세요. 마피아 지목이 아닙니다!';
-        if (s.myRole === 'medium') return '🔮 [영매] 사망한 사람을 눌러 그 영혼과 대화하세요.';
+        if (nightActor && s.myRole === 'mafia') return '🔪 [마피아] 제거할 대상을 선택하세요. (마피아 채팅으로 상의)';
+        if (nightActor && s.myRole === 'police') return '🔍 [경찰] 조사할 대상을 선택하세요. (보호 아님, 조사입니다)';
+        if (nightActor && s.myRole === 'doctor') return '💉 [의사] 살릴(보호할) 대상을 선택하세요. 마피아 지목이 아닙니다!';
+        if (nightActor && s.myRole === 'medium') return '🔮 [영매] 위 교신 창에서 영혼을 골라 대화하세요.';
         if (s.myRole === 'lover') return '💕 [커플] 연인과 대화할 수 있는 시간입니다.';
         return '🌙 밤입니다. 조용히 기다리세요.';
       case 'day': return '토론 중입니다. 마피아를 찾아내세요.';
@@ -226,21 +319,14 @@ export default function Game({ s, chat, offset, onLeave }: Props) {
           )}
 
           {s.phase === 'roles' && <RoleGuide s={s} />}
-          {s.phase === 'night' && <NightFlow s={s} />}
+          {s.phase === 'night' && <NightFlow s={s} chat={chat} />}
           {s.phase === 'morning' && <MorningResult s={s} />}
 
-          {s.phase === 'over' && (
-            <div className="card over-card">
-              <h2>{s.winner === 'citizen' ? '🎉 시민 팀 승리!' : '😈 마피아 팀 승리!'}</h2>
-              {s.hostId === s.me
-                ? <button className="primary" onClick={() => socket.emit('game:lobby')}>대기실로 돌아가기</button>
-                : <p className="muted">방장이 대기실로 돌아가기를 기다리는 중…</p>}
-            </div>
-          )}
+          {s.phase === 'over' && <Results s={s} />}
 
           <div className="hint">{hint}</div>
 
-          {asList ? (
+          {s.phase === 'over' ? null : asList ? (
             <div className="player-grid">
               {s.players.map((p) => {
                 const sel = (nominating && s.myNom === p.id) || (nightActor && s.myTarget === p.id);
@@ -256,6 +342,7 @@ export default function Game({ s, chat, offset, onLeave }: Props) {
                       {!p.alive && <span className="badge dead">사망</span>}
                       {!p.connected && <span className="badge off">끊김</span>}
                       {roleLabel(p) && <span className={`badge role ${p.role === 'mafia' || p.isMafia ? 'bad' : ''}`}>{roleLabel(p)}</span>}
+                    {p.checked !== undefined && !p.role && p.isMafia === undefined && <span className={`badge role checked ${p.checked ? 'bad' : 'ok'}`}>🔍 {p.checked ? '마피아' : '마피아 아님'}</span>}
                       {!!votes && <span className="badge votes">🗳 {votes}</span>}
                       {s.phase === 'final' && s.finalVoted.includes(p.id) && <span className="badge ok">투표함</span>}
                       {p.id === s.nominee && <span className="badge warn">재판대</span>}
@@ -267,8 +354,8 @@ export default function Game({ s, chat, offset, onLeave }: Props) {
           ) : (
           <div className={`table-wrap n-${sizeCls} ${twoRings ? 'two' : ''}`}>
             <div className="table-top">
-              <div className="tt-phase">{PHASE_KO[s.phase]}</div>
-              {s.phase !== 'over' && <div className={`tt-timer ${left <= 5 ? 'urgent' : ''}`}>{left}</div>}
+              <div className="tt-phase">{PHASE_KO[s.phase]}{s.nightStep ? ` · ${ROLE_KO[s.nightStep]}` : ''}</div>
+              <div className={`tt-timer ${left <= 5 ? 'urgent' : ''}`}>{left}</div>
               <div className="tt-alive">생존 {s.aliveCount}명</div>
             </div>
             {s.players.map((p, i) => {
@@ -297,6 +384,7 @@ export default function Game({ s, chat, offset, onLeave }: Props) {
                   <div className="pbadges">
                     {!p.connected && <span className="badge off">끊김</span>}
                     {roleLabel(p) && <span className={`badge role ${p.role === 'mafia' || p.isMafia ? 'bad' : ''}`}>{roleLabel(p)}</span>}
+                    {p.checked !== undefined && !p.role && p.isMafia === undefined && <span className={`badge role checked ${p.checked ? 'bad' : 'ok'}`}>🔍 {p.checked ? '마피아' : '마피아 아님'}</span>}
                     {!!votes && <span className="badge votes">🗳 {votes}</span>}
                     {s.phase === 'final' && s.finalVoted.includes(p.id) && <span className="badge ok">투표함</span>}
                     {p.id === s.nominee && <span className="badge warn">재판대</span>}

@@ -137,7 +137,8 @@ input:focus, select:focus { outline: none; border-color: var(--accent); box-shad
 .msg.ch-ghost { color: #b9b0d8; background: rgba(138,122,192,.12); padding: 2px 6px; border-left: 2px solid #8a7ac0; font-style: italic; }
 .chat-input.to-mafia input { border-color: #b3141c; } .chat-input.to-lover input { border-color: #d0709a; } .chat-input.to-ghost input { border-color: #8a7ac0; }
 .nf-mine.talk { color: var(--fg); border-color: var(--gold); }
-.msgs { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 7px; padding: 8px; font-size: 1.08rem; line-height: 1.45; word-break: break-word; background: rgba(0,0,0,.35); border: 1px solid var(--line); }
+.msgs-inner { display: flex; flex-direction: column; gap: 7px; }
+.msgs { flex: 1; overflow-y: auto; overflow-anchor: none; padding: 8px; font-size: 1.08rem; line-height: 1.45; word-break: break-word; background: rgba(0,0,0,.35); border: 1px solid var(--line); }
 .msgs b { color: var(--gold); margin-right: 4px; }
 .msg.mine { background: rgba(255,255,255,.05); padding: 2px 6px; border-radius: 3px; }
 .msg.sys { padding: 6px 9px; background: rgba(255,255,255,.03); border-left: 3px solid var(--muted); font-family: 'Noto Serif KR', serif; font-size: .98rem; }
@@ -233,3 +234,35 @@ input:focus, select:focus { outline: none; border-color: var(--accent); box-shad
   .app.night .table-wrap { width: min(100%, 58vh, 860px); margin: 40px auto 30px; }
   .app.night .table-wrap.two { width: min(100%, 70vh, 900px); }
 }
+
+/* 밤 순서 진행 + 영매 교신 창 */
+.nf-step.active { opacity: 1; border-color: var(--gold); background: rgba(184,151,90,.16); box-shadow: 0 0 14px rgba(184,151,90,.45); }
+.nf-step.active span { color: var(--gold); }
+.nf-step.past { opacity: .45; }
+.seance { margin-top: 10px; border: 2px solid #5fb3bf; background: rgba(95,179,191,.1); border-radius: 4px; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+.seance-head { font-weight: 700; color: #bfe6ea; text-align: center; }
+.seance-ghosts { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; }
+.seance-ghosts button.on { background: #2f6f78; border-color: #5fb3bf; color: #fff; }
+.seance-msgs { height: 120px; overflow-y: auto; display: flex; flex-direction: column; gap: 5px; padding: 8px; font-size: 1.05rem; background: rgba(0,0,0,.4); border: 1px solid var(--line); word-break: break-word; }
+.seance-msgs b { margin-right: 4px; }
+.seance .chat-input { margin-top: 0; }
+
+/* 게임 종료 결과표 */
+.results { display: flex; flex-direction: column; gap: 12px; padding: 18px; }
+.res-title { text-align: center; font-size: 1.7rem; margin: 0; } .res-title.citizen { color: #8fd4a4; } .res-title.mafia { color: #f07078; }
+.res-me { text-align: center; margin: 0; font-weight: 700; color: var(--gold); }
+.res-team { border: 1px solid var(--line); border-radius: 4px; padding: 10px; background: rgba(0,0,0,.3); }
+.res-team.mafia { border-left: 4px solid #b3141c; } .res-team.citizen { border-left: 4px solid #4a9a6a; }
+.res-team.win { box-shadow: 0 0 18px rgba(184,151,90,.3); border-color: var(--gold); }
+.res-team-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; font-size: 1.1rem; }
+.res-tag { margin-left: auto; font-size: .8rem; padding: 2px 10px; border-radius: 10px; background: var(--chip); border: 1px solid var(--line); color: var(--muted); }
+.res-tag.win { background: var(--gold); color: #1a1512; border-color: var(--gold); font-weight: 700; }
+.res-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 6px; }
+.res-row { display: flex; align-items: center; gap: 8px; padding: 7px 10px; background: var(--chip); border: 1px solid var(--line); border-radius: 3px; font-size: 1.02rem; }
+.res-row.me { border-color: var(--gold); box-shadow: inset 0 0 0 1px rgba(184,151,90,.35); }
+.res-icon { font-size: 1.3rem; width: 1.6em; text-align: center; }
+.res-nick { font-weight: 700; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.res-role { margin-left: auto; white-space: nowrap; }
+.res-team.mafia .res-role { color: #f0a0a4; font-weight: 700; }
+.res-life { font-size: .8rem; color: #8fd4a4; white-space: nowrap; width: 4.2em; text-align: right; }
+.res-row.dead .res-life { color: var(--muted); } .res-row.dead .res-nick { opacity: .6; text-decoration: line-through; }

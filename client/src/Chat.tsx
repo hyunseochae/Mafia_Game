@@ -19,12 +19,11 @@ export default function Chat({ s, chat }: { s: GameState; chat: Msg[] }) {
 
   // 보낼 수 있는 채널 목록. 죽으면 유령 채팅만 가능.
   const dests: Dest[] = [];
-  if (inGame && !s.alive) { dests.push('ghost'); if (s.writable.includes('seance')) dests.push('seance'); }
+  if (inGame && !s.alive) dests.push('ghost');
   else {
     dests.push('all');
     if (inGame && s.myRole === 'mafia') dests.push('mafia');
     if (inGame && s.myRole === 'lover') dests.push('lover');
-    if (inGame && s.myRole === 'medium') dests.push('seance');
   }
 
   // 보낼 채널은 자동으로 바뀌지 않는다. 버튼을 눌러야만 바뀐다.
@@ -33,33 +32,48 @@ export default function Chat({ s, chat }: { s: GameState; chat: Msg[] }) {
   const [text, setText] = useState('');
 
   const box = useRef<HTMLDivElement>(null);
-  const prevHeight = useRef(0);   // 직전 렌더의 전체 높이 (새 메시지가 붙기 전)
+  const inner = useRef<HTMLDivElement>(null);
+  const stick = useRef(true);     // 맨 아래를 보고 있는 중인가 (사용자가 위로 올리면 false)
   const [unread, setUnread] = useState(0);
   const lastId = chat.length ? chat[chat.length - 1].id : 0;
   const seen = useRef(lastId);
 
+  const nearBottom = (el: HTMLDivElement) => el.scrollHeight - el.scrollTop - el.clientHeight < 60;
   const toBottom = () => {
+    stick.current = true;
     const el = box.current;
-    if (el) { el.scrollTop = el.scrollHeight; prevHeight.current = el.scrollHeight; }
+    if (el) el.scrollTop = el.scrollHeight;
     setUnread(0);
   };
-  const nearBottom = (el: HTMLDivElement, height: number) => height - el.scrollTop - el.clientHeight < 40;
+  // 스크롤 위치는 스크롤 이벤트로만 판단한다. 내용이 늘거나 줄어도(오래된 메시지 정리 포함) 이벤트가 없으면 상태가 유지된다.
   const onScroll = () => {
     const el = box.current;
-    if (el && nearBottom(el, el.scrollHeight)) setUnread(0);
+    if (!el) return;
+    stick.current = nearBottom(el);
+    if (stick.current) setUnread(0);
   };
 
-  // 맨 아래를 보고 있을 때만 따라 내려간다. 위를 읽는 중이면 그대로 둔다.
+  // 맨 아래를 보고 있을 때만 따라 내려간다. 위를 읽는 중이면 그대로 두고 "새 메시지" 버튼을 띄운다.
   useLayoutEffect(() => {
     const el = box.current;
     if (!el) return;
     const fresh = chat.filter((m) => m.id > seen.current);
     seen.current = lastId;
-    const wasAtBottom = nearBottom(el, prevHeight.current);
-    if (wasAtBottom || fresh.some((m) => m.fromId === s.me)) toBottom();
-    else { prevHeight.current = el.scrollHeight; if (fresh.length) setUnread((n) => n + fresh.length); }
+    if (stick.current || fresh.some((m) => m.fromId === s.me)) toBottom();
+    else if (fresh.length) setUnread((n) => n + fresh.length);
   }, [lastId, chat.length]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { toBottom(); }, []);
+
+  // 채팅창 크기나 글자 줄바꿈이 바뀌어도 맨 아래에 붙어 있도록 한다
+  useEffect(() => {
+    toBottom();
+    const ro = new ResizeObserver(() => {
+      const el = box.current;
+      if (el && stick.current) el.scrollTop = el.scrollHeight;
+    });
+    if (box.current) ro.observe(box.current);
+    if (inner.current) ro.observe(inner.current);
+    return () => ro.disconnect();
+  }, []);
 
   const canWrite = s.writable.includes(cur as Channel);
   const other = dests.find((d) => d !== cur && s.writable.includes(d as Channel));
@@ -77,6 +91,7 @@ export default function Chat({ s, chat }: { s: GameState; chat: Msg[] }) {
     <div className="chat card">
       <div className="msgs-wrap">
         <div className="msgs" ref={box} onScroll={onScroll}>
+          <div className="msgs-inner" ref={inner}>
           {chat.map((m) =>
             m.channel === 'system' || m.channel === 'private' ? (
               <div key={m.id} className={`msg sys ${m.kind ?? 'info'}`}>{m.text}</div>
@@ -87,6 +102,7 @@ export default function Chat({ s, chat }: { s: GameState; chat: Msg[] }) {
               </div>
             ),
           )}
+          </div>
         </div>
         {unread > 0 && <button className="new-msg" onClick={toBottom}>새 메시지 {unread}개 ↓</button>}
       </div>

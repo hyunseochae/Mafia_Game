@@ -2,6 +2,7 @@ export type Role = 'citizen' | 'mafia' | 'police' | 'doctor' | 'medium' | 'lover
 export type Phase =
   | 'lobby' | 'roles' | 'night' | 'morning' | 'day'
   | 'nominate' | 'defense' | 'final' | 'execution' | 'over';
+export type NightStep = 'mafia' | 'doctor' | 'police' | 'medium';
 export type Channel = 'all' | 'mafia' | 'ghost' | 'lover' | 'seance' | 'system' | 'private';
 
 export interface Settings {
@@ -15,6 +16,7 @@ export interface Settings {
 export interface PlayerView {
   id: string; nick: string; alive: boolean; connected: boolean; host: boolean;
   role?: Role | null; isMafia?: boolean;
+  checked?: boolean;   // 경찰인 나에게만 오는 조사 결과
 }
 
 export interface GameState {
@@ -26,7 +28,8 @@ export interface GameState {
   nominee: string | null; nomVotes: Record<string, string | null> | null; myNom?: string;
   finalVoted: string[]; myFinal: boolean | null;
   skipCount: number; extendCount: number; mySkip: boolean; myExtend: boolean; aliveCount: number;
-  writable: Channel[]; seanceWith: string | null; winner: 'citizen' | 'mafia' | null;
+  writable: Channel[]; seanceWith: string | null;
+  nightStep: NightStep | null; nightSteps: NightStep[]; winner: 'citizen' | 'mafia' | null;
   nightResult: 'killed' | 'saved' | 'quiet' | null;
   minPlayers: number; maxPlayers: number;
   plan: { mafia: number; police: number; doctor: number; medium: number; politician: number; lover: number };
@@ -36,6 +39,7 @@ export interface Msg {
   id: number; ts: number; channel: Channel;
   from?: string; fromId?: string; text: string;
   kind?: 'info' | 'death' | 'good' | 'warn' | 'private';
+  to?: string;
 }
 
 export const ROLE_KO: Record<Role, string> = {

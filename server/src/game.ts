@@ -5,6 +5,7 @@ export type Role = 'citizen' | 'mafia' | 'police' | 'doctor' | 'medium' | 'lover
 export type Phase =
   | 'lobby' | 'roles' | 'night' | 'morning' | 'day'
   | 'nominate' | 'defense' | 'final' | 'execution' | 'over';
+type NightStep = 'mafia' | 'doctor' | 'police' | 'medium';
 type Channel = 'all' | 'mafia' | 'ghost' | 'lover' | 'seance' | 'system' | 'private';
 
 interface Settings {
@@ -32,6 +33,7 @@ interface Player {
   role: Role | null;
   revealed: 'role' | 'mafia' | null;
   lastHealed: string | null;
+  checked: Record<string, boolean>;   // 경찰 전용: 내가 조사한 사람 → 마피아 여부
   lastChat: number;
 }
 
@@ -65,6 +67,8 @@ interface Room {
   extensions: number;
   winner: 'citizen' | 'mafia' | null;
   nightResult: 'killed' | 'saved' | 'quiet' | null;
+  nightStep: NightStep | null;   // 밤에 지금 눈을 뜬 직업
+  nightQueue: NightStep[];       // 아직 차례가 오지 않은 직업
   createdAt: number;
 }
 
@@ -204,7 +208,7 @@ export function registerGame(io: Server) {
 
   // 영매 교신 상대: 영매에게는 부른 유령, 유령에게는 자신을 부른 영매. 밤에만 이어진다.
   function seancePeer(room: Room, p: Player): Player | undefined {
-    if (room.phase !== 'night') return undefined;
+    if (room.phase !== 'night' || room.nightStep !== 'medium') return undefined;
     if (p.alive) {
       if (p.role !== 'medium') return undefined;
       const g = findP(room, room.seance.get(p.id));
@@ -223,7 +227,7 @@ export function registerGame(io: Server) {
     switch (room.phase) {
       case 'roles': return [];
       case 'night':
-        return p.role === 'mafia' ? ['mafia'] : p.role === 'lover' ? ['lover'] : seancePeer(room, p) ? ['seance'] : [];
+        return p.role === 'mafia' ? (room.nightStep === 'mafia' ? ['mafia'] : []) : p.role === 'lover' ? ['lover'] : seancePeer(room, p) ? ['seance'] : [];
       case 'defense': return room.nominee === p.id ? ['all'] : [];
       default: return ['all'];
     }
@@ -246,6 +250,7 @@ export function registerGame(io: Server) {
       if (over || q.id === p.id || canSeeRole(room, p, q)) o.role = q.role;
       else if (q.revealed === 'role') o.role = q.role;
       else if (q.revealed === 'mafia') o.isMafia = q.role === 'mafia';
+      if (!over && p.role === 'police' && q.id in p.checked) o.checked = p.checked[q.id];
       return o;
     });
     const night = room.phase === 'night' && p.alive;
@@ -285,6 +290,8 @@ export function registerGame(io: Server) {
       aliveCount: aliveIds.size,
       writable: writable(room, p),
       seanceWith: seancePeer(room, p)?.id ?? null,
+      nightStep: room.phase === 'night' ? room.nightStep : null,
+      nightSteps: nightSteps(room),
       winner: room.winner,
       nightResult: room.phase === 'morning' ? room.nightResult : null,
       minPlayers: MIN_PLAYERS,
@@ -317,7 +324,7 @@ export function registerGame(io: Server) {
     room.timer = null;
     switch (room.phase) {
       case 'roles': return beginNight(room);
-      case 'night': return resolveNight(room);
+      case 'night': return nextNightStep(room);
       case 'morning': return beginDay(room);
       case 'day': return beginNominate(room);
       case 'nominate': return tallyNomination(room);
@@ -342,10 +349,6 @@ export function registerGame(io: Server) {
     room.phase = 'over';
     room.phaseEndsAt = 0;
     sys(room, winner === 'citizen' ? '🎉 시민 팀의 승리입니다! 모든 마피아가 제거되었습니다.' : '😈 마피아 팀의 승리입니다!', 'good');
-    const lines = room.players
-      .map((p) => `${p.nick}: ${ROLE_KO[p.role ?? 'citizen']}${p.alive ? '' : ' (사망)'}`)
-      .join(' / ');
-    sys(room, `직업 공개 — ${lines}`);
     room.players.forEach((p) => syncRooms(room, p));
     broadcast(room);
   }
@@ -383,6 +386,7 @@ export function registerGame(io: Server) {
       p.alive = true;
       p.revealed = null;
       p.lastHealed = null;
+      p.checked = {};
     });
     room.day = 0;
     room.winner = null;
@@ -405,7 +409,37 @@ export function registerGame(io: Server) {
     room.nominee = null;
     room.nightResult = null;
     sys(room, `🌙 ${room.day}번째 밤이 되었습니다. 모두 눈을 감으세요.`, 'info');
-    startPhase(room, 'night', room.settings.nightTime);
+    room.nightStep = null;
+    room.nightQueue = nightSteps(room);
+    nextNightStep(room);
+  }
+
+  // 밤은 직업별로 한 차례씩 진행한다. 해당 직업이 죽었어도 차례는 똑같이 흘러가 정체가 드러나지 않는다.
+  // (영매 차례만 예외: 죽은 사람이 없다는 건 모두가 아는 사실이라 건너뛴다)
+  function nightSteps(room: Room): NightStep[] {
+    const pl = plan(room);
+    const steps: NightStep[] = ['mafia'];
+    if (pl.doctor > 0) steps.push('doctor');
+    if (pl.police > 0) steps.push('police');
+    if (pl.medium > 0 && room.players.some((p) => !p.alive)) steps.push('medium');
+    return steps;
+  }
+  const STEP_KO: Record<NightStep, string> = { mafia: '마피아', doctor: '의사', police: '경찰', medium: '영매' };
+  const STEP_DO: Record<NightStep, string> = {
+    mafia: '🔪 마피아는 눈을 뜨세요. 제거할 사람을 고르세요.',
+    doctor: '💉 의사는 눈을 뜨세요. 살릴 사람을 고르세요.',
+    police: '🔍 경찰은 눈을 뜨세요. 조사할 사람을 고르세요.',
+    medium: '🔮 영매는 눈을 뜨세요. 대화할 영혼을 부르세요.',
+  };
+  function nextNightStep(room: Room) {
+    const prev = room.nightStep;
+    const next = room.nightQueue.shift();
+    if (!next) { room.nightStep = null; return resolveNight(room); }
+    room.nightStep = next;
+    sys(room, `${prev ? `${STEP_KO[prev]}는 눈을 감으세요. ` : ''}${STEP_DO[next]}`.replace('경찰는', '경찰은'), 'info');
+    const t = room.settings.nightTime;
+    // 마피아(상의)와 영매(대화)는 밤 시간 전체, 의사·경찰은 고르기만 하면 되니 절반
+    startPhase(room, 'night', next === 'mafia' || next === 'medium' ? t : Math.max(10, Math.round(t / 2)));
   }
 
   function resolveNight(room: Room) {
@@ -432,6 +466,7 @@ export function registerGame(io: Server) {
       const pol = findP(room, polId), t = findP(room, target);
       if (!pol?.alive || pol.role !== 'police' || !t) continue;
       const isMafia = t.role === 'mafia';
+      pol.checked[t.id] = isMafia;
       addMsg(room, {
         channel: 'private', to: pol.id, kind: 'private',
         text: `🔍 조사 결과: ${t.nick}님은 마피아가 ${isMafia ? '맞습니다.' : '아닙니다.'}`,
@@ -580,7 +615,7 @@ export function registerGame(io: Server) {
     clearTimer(room);
     room.players.filter((p) => !p.connected).forEach((p) => removePlayer(room, p));
     room.players.forEach((p) => {
-      p.alive = true; p.role = null; p.revealed = null; p.lastHealed = null;
+      p.alive = true; p.role = null; p.revealed = null; p.lastHealed = null; p.checked = {};
     });
     room.phase = 'lobby';
     room.phaseEndsAt = 0;
@@ -619,7 +654,7 @@ export function registerGame(io: Server) {
     return {
       id: randomUUID().slice(0, 8), token: randomUUID(), nick, socketId: null,
       connected: false, lastSeen: Date.now(), alive: true, role: null,
-      revealed: null, lastHealed: null, lastChat: 0,
+      revealed: null, lastHealed: null, checked: {}, lastChat: 0,
     };
   }
 
@@ -637,7 +672,7 @@ export function registerGame(io: Server) {
         mafiaVotes: new Map(), policeTargets: new Map(), doctorTargets: new Map(), seance: new Map(),
         nomVotes: new Map(), nominee: null, finalVotes: new Map(),
         skipVotes: new Set(), extendVotes: new Set(), extensions: 0,
-        winner: null, nightResult: null, createdAt: Date.now(),
+        winner: null, nightResult: null, nightStep: null, nightQueue: [], createdAt: Date.now(),
       };
       rooms.set(room.code, room);
       sessions.set(p.token, { code: room.code, pid: p.id });
@@ -742,6 +777,7 @@ export function registerGame(io: Server) {
       const c = ctx(socket);
       if (!c || c.room.phase !== 'night' || !c.p.alive) return done(cb, { ok: false });
       const { room, p } = c;
+      if (p.role !== room.nightStep) return done(cb, { ok: false, error: '아직 당신의 차례가 아닙니다.' });
       if (p.role === 'medium') {
         // 영매: 죽은 사람 한 명을 불러 둘이서만 대화한다
         const prev = findP(room, room.seance.get(p.id));
@@ -749,8 +785,8 @@ export function registerGame(io: Server) {
         if (data?.target != null && (!t || t.alive || !t.connected)) return done(cb, { ok: false, error: '부를 수 없는 대상입니다.' });
         if (t) room.seance.set(p.id, t.id); else room.seance.delete(p.id);
         if (t && t.id !== prev?.id) {
-          addMsg(room, { channel: 'private', to: t.id, kind: 'private', text: `🔮 영매 ${p.nick}님이 당신의 영혼을 불렀습니다. "보낼 곳"에서 🔮 교신을 눌러 대화하세요.` });
-          addMsg(room, { channel: 'private', to: p.id, kind: 'private', text: `🔮 ${t.nick}님의 영혼과 연결되었습니다. "보낼 곳"에서 🔮 교신을 눌러 대화하세요.` });
+          addMsg(room, { channel: 'private', to: t.id, kind: 'private', text: `🔮 영매 ${p.nick}님이 당신의 영혼을 불렀습니다. 교신 창에서 대화하세요.` });
+          addMsg(room, { channel: 'private', to: p.id, kind: 'private', text: `🔮 ${t.nick}님의 영혼과 연결되었습니다. 교신 창에서 대화하세요.` });
         }
         if (prev && prev.id !== t?.id) {
           addMsg(room, { channel: 'private', to: prev.id, kind: 'private', text: '🔮 영매와의 연결이 끊어졌습니다.' });

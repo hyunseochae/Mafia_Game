@@ -84,7 +84,7 @@ export default function Lobby({ s, chat, onLeave, notify }: Props) {
         <section className="card settings">
           <h2>게임 설정 {!isHost && <small className="muted">(방장만 변경)</small>}</h2>
           {num('dayTime', '낮 토론 시간(초)', 10, 300)}
-          {num('nightTime', '밤 시간(초)', 10, 120)}
+          {num('nightTime', '밤 차례당 시간(초)', 10, 120)}
           {num('voteTime', '투표 시간(초)', 10, 120)}
           {num('defenseTime', '최후 변론(초)', 5, 60)}
           {num('finalTime', '찬반 투표(초)', 5, 60)}
