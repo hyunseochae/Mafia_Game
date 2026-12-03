@@ -13,7 +13,7 @@ body { font-family: 'Pretendard', 'Malgun Gothic', system-ui, sans-serif; backgr
 }
 /* 밤: 더 깊고 차가운 암흑 */
 .app.night { --bg: #040509; --card: rgba(11,13,22,.93); --line: #1f2540; --accent: #8a1620; --glow: rgba(40,55,120,.28); --chip: #11141f; --fg: #b9bfd6; --muted: #636b8a; --gold: #8d7b57; }
-.app::before { content: ''; position: fixed; inset: 0; pointer-events: none; z-index: 0;
+.app::before { content: ''; position: fixed; inset: 0; pointer-events: none; z-index: 2;
   background: repeating-linear-gradient(0deg, rgba(255,255,255,.012) 0 1px, transparent 1px 3px); }
 .app > * { position: relative; z-index: 1; }
 
@@ -99,6 +99,27 @@ input:focus, select:focus { outline: none; border-color: var(--accent); box-shad
 .badge.ok { background: #1c3a26; color: #a8d8b4; border-color: #2c5a3c; } .badge.warn { background: #4a3a14; color: #e8c880; border-color: var(--gold); }
 .badge.role { color: var(--fg); }
 .actions { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
+
+/* 밤 진행 / 안내 */
+.nightflow, .guide { border-top: 2px solid var(--gold); animation: rise .5s ease; }
+.nf-steps { display: flex; gap: 8px; flex-wrap: wrap; }
+.nf-step { flex: 1; min-width: 120px; display: flex; gap: 8px; align-items: center; padding: 8px 10px; background: var(--chip); border: 1px solid var(--line); border-radius: 3px; font-size: .85rem; opacity: .75; }
+.nf-step span { color: var(--muted); font-size: .78rem; }
+.nf-step.mine { opacity: 1; border-color: var(--gold); box-shadow: 0 0 14px rgba(184,151,90,.4); }
+.nf-icon { font-size: 1.6rem; }
+.nf-note { margin: 8px 0; }
+.nf-mine { padding: 12px; text-align: center; font-weight: 700; border: 2px solid var(--accent); background: rgba(179,20,28,.18); border-radius: 3px; animation: nfglow 1s infinite alternate; }
+@keyframes nfglow { from { box-shadow: 0 0 0 rgba(255,255,255,0); } to { box-shadow: 0 0 18px rgba(255,255,255,.28); filter: brightness(1.25); } }
+.nf-mine.doctor { border-color: #3a9a6a; background: rgba(58,154,106,.18); }
+.nf-mine.police { border-color: #4a7ad0; background: rgba(74,122,208,.18); }
+.nf-mine.done { animation: none; opacity: .85; }
+.nf-mine.wait { border-color: var(--line); background: var(--chip); animation: none; color: var(--muted); font-weight: 400; }
+.morning-result { text-align: center; animation: rise .6s ease; }
+.morning-result.death { border-top: 2px solid #e0242e; } .morning-result.good { border-top: 2px solid #5a9a6a; }
+.mr-icon { font-size: 3.4rem; } .morning-result h2 { border: none; font-size: 1.4rem; color: #e6dccb; }
+.guide-flow { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+.gf { background: var(--chip); border: 1px solid var(--line); padding: 3px 9px; font-size: .8rem; border-radius: 3px; }
+.guide-me { padding: 10px; border-left: 3px solid var(--gold); background: rgba(184,151,90,.1); }
 
 /* 채팅 */
 .chat { display: flex; flex-direction: column; min-height: 320px; max-height: 100%; padding: 10px; }

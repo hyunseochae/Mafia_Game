@@ -60,6 +60,7 @@ interface Room {
   extendVotes: Set<string>;
   extensions: number;
   winner: 'citizen' | 'mafia' | null;
+  nightResult: 'killed' | 'saved' | 'quiet' | null;
   createdAt: number;
 }
 
@@ -238,6 +239,7 @@ export function registerGame(io: Server) {
       aliveCount: aliveIds.size,
       writable: writable(room, p),
       winner: room.winner,
+      nightResult: room.phase === 'morning' ? room.nightResult : null,
       minPlayers: MIN_PLAYERS,
       maxPlayers: MAX_PLAYERS,
       plan: plan(room),
@@ -338,7 +340,7 @@ export function registerGame(io: Server) {
     room.chat = [];
     room.players.forEach((p) => { syncRooms(room, p); emitHistory(room, p); });
     sys(room, '게임이 시작되었습니다. 자신의 직업을 확인하세요.', 'info');
-    startPhase(room, 'roles', 5);
+    startPhase(room, 'roles', 15);
   }
 
   // ── 밤
@@ -350,6 +352,7 @@ export function registerGame(io: Server) {
     room.nomVotes.clear();
     room.finalVotes.clear();
     room.nominee = null;
+    room.nightResult = null;
     sys(room, `🌙 ${room.day}번째 밤이 되었습니다. 모두 눈을 감으세요.`, 'info');
     startPhase(room, 'night', room.settings.nightTime);
   }
@@ -387,17 +390,20 @@ export function registerGame(io: Server) {
     // 사망 판정
     sys(room, '☀️ 아침이 밝았습니다.', 'info');
     if (victim && !saved.has(victim.id)) {
+      room.nightResult = 'killed';
       kill(room, victim);
       sys(room, `밤사이 ${victim.nick}님이 마피아의 습격으로 사망했습니다.${revealText(room, victim)}`, 'death');
     } else if (victim) {
+      room.nightResult = 'saved';
       sys(room, '밤사이 의사의 활약으로 아무도 사망하지 않았습니다.', 'good');
     } else {
+      room.nightResult = 'quiet';
       sys(room, '밤사이 아무 일도 일어나지 않았습니다.', 'info');
     }
     void alive;
     const w = checkWin(room);
     if (w) return endGame(room, w);
-    startPhase(room, 'morning', 5);
+    startPhase(room, 'morning', 8);
   }
 
   // ── 낮
@@ -570,7 +576,7 @@ export function registerGame(io: Server) {
         mafiaVotes: new Map(), policeTargets: new Map(), doctorTargets: new Map(),
         nomVotes: new Map(), nominee: null, finalVotes: new Map(),
         skipVotes: new Set(), extendVotes: new Set(), extensions: 0,
-        winner: null, createdAt: Date.now(),
+        winner: null, nightResult: null, createdAt: Date.now(),
       };
       rooms.set(room.code, room);
       sessions.set(p.token, { code: room.code, pid: p.id });

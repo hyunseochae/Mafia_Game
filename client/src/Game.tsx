@@ -5,6 +5,83 @@ import type { GameState, Msg, PlayerView } from './types';
 import { PHASE_KO, ROLE_DESC, ROLE_ICON, ROLE_KO } from './types';
 import Chat from './Chat';
 
+const NIGHT_STEPS = [
+  { role: 'mafia' as const, icon: '🔪', title: '마피아', desc: '한 명을 골라 제거' },
+  { role: 'doctor' as const, icon: '💉', title: '의사', desc: '한 명을 골라 보호' },
+  { role: 'police' as const, icon: '🔍', title: '경찰', desc: '한 명을 골라 조사' },
+];
+const ROLE_ACTION: Record<string, string> = {
+  mafia: '🔪 제거할 사람을 고르세요 (공격)',
+  doctor: '💉 살릴 사람을 고르세요 (보호) — 마피아 지목이 아닙니다!',
+  police: '🔍 조사할 사람을 고르세요 (마피아인지 확인)',
+};
+
+function NightFlow({ s }: { s: GameState }) {
+  const steps = NIGHT_STEPS.filter((st) => s.plan[st.role] > 0);
+  const mine = s.alive ? s.myRole : null;
+  const done = s.myTarget != null;
+  return (
+    <div className="card nightflow">
+      <h2>🌙 밤의 진행</h2>
+      <div className="nf-steps">
+        {steps.map((st, i) => (
+          <div key={st.role} className={`nf-step ${mine === st.role ? 'mine' : ''}`}>
+            <div className="nf-icon">{st.icon}</div>
+            <div><b>{i + 1}. {st.title}</b><br /><span>{st.desc}</span></div>
+          </div>
+        ))}
+        <div className="nf-step"><div className="nf-icon">☀️</div><div><b>아침</b><br /><span>결과 발표</span></div></div>
+      </div>
+      <p className="muted nf-note">모든 직업이 동시에 선택하고, 시간이 끝나면 한꺼번에 결과가 발표됩니다.</p>
+      {mine && ROLE_ACTION[mine] && (
+        <div className={`nf-mine ${mine} ${done ? 'done' : ''}`}>
+          {done ? '✅ 선택 완료 — 바꾸려면 다른 사람을 누르세요' : `👉 당신의 차례: ${ROLE_ACTION[mine]}`}
+        </div>
+      )}
+      {(!mine || mine === 'citizen') && <div className="nf-mine wait">😴 당신은 밤에 할 일이 없습니다. 눈을 감고 기다리세요.</div>}
+    </div>
+  );
+}
+
+function MorningResult({ s }: { s: GameState }) {
+  if (!s.nightResult) return null;
+  const msg = {
+    killed: ['🔪', '마피아의 습격!', '누군가 사망했습니다.', 'death'],
+    saved: ['💉', '의사가 살려냈습니다!', '마피아의 공격이 있었지만 아무도 죽지 않았습니다.', 'good'],
+    quiet: ['🕊️', '평화로운 밤', '아무 일도 일어나지 않았습니다.', 'info'],
+  }[s.nightResult];
+  return (
+    <div className={`card morning-result ${msg[3]}`}>
+      <div className="mr-icon">{msg[0]}</div>
+      <h2>{msg[1]}</h2>
+      <p>{msg[2]}</p>
+    </div>
+  );
+}
+
+const DAY_FLOW = ['💬 낮 토론', '🗳️ 지목', '🗣️ 변론', '⚖️ 찬반', '🌙 밤'];
+function RoleGuide({ s }: { s: GameState }) {
+  const role = s.myRole;
+  if (!role) return null;
+  const when: Record<string, string> = {
+    citizen: '밤에는 할 일이 없습니다. 낮 토론·투표에 집중하세요.',
+    mafia: '🌙 밤에 동료와 채팅으로 상의 후 제거 대상을 고릅니다.',
+    doctor: '🌙 밤에 살리고 싶은 사람(자신 포함 가능)을 고릅니다. 마피아를 지목하는 게 아니라 "보호"입니다.',
+    police: '🌙 밤에 조사할 사람을 고르면 아침에 나만 결과를 받습니다.',
+  };
+  return (
+    <div className="card guide">
+      <h2>📖 게임 진행 안내</h2>
+      <p><b>게임이 시작되면 바로 첫 번째 밤</b>이 시작됩니다. (낮 → 밤 순서로 반복)</p>
+      <div className="guide-flow">
+        {['🌙 밤: 마피아→의사→경찰 행동', '☀️ 아침: 결과 발표', ...DAY_FLOW.slice(0, 4)].map((t, i) => <span key={i} className="gf">{t}</span>)}
+      </div>
+      <p className="guide-me">{ROLE_ICON[role]} <b>{ROLE_KO[role]}</b> — {when[role]}</p>
+      <p className="muted">낮에는 모두 토론 → 의심되는 사람 지목 → 변론 → 찬반 투표로 처형합니다.</p>
+    </div>
+  );
+}
+
 interface Props { s: GameState; chat: Msg[]; offset: MutableRefObject<number>; onLeave: () => void }
 
 function useCountdown(endsAt: number, offset: MutableRefObject<number>) {
@@ -62,9 +139,9 @@ export default function Game({ s, chat, offset, onLeave }: Props) {
     switch (s.phase) {
       case 'roles': return '자신의 직업을 확인하세요.';
       case 'night':
-        if (s.myRole === 'mafia') return '🔪 제거할 대상을 선택하세요. (마피아 채팅으로 상의)';
-        if (s.myRole === 'police') return '🔍 조사할 대상을 선택하세요.';
-        if (s.myRole === 'doctor') return '💉 보호할 대상을 선택하세요.';
+        if (s.myRole === 'mafia') return '🔪 [마피아] 제거할 대상을 선택하세요. (마피아 채팅으로 상의)';
+        if (s.myRole === 'police') return '🔍 [경찰] 조사할 대상을 선택하세요. (보호 아님, 조사입니다)';
+        if (s.myRole === 'doctor') return '💉 [의사] 살릴(보호할) 대상을 선택하세요. 마피아 지목이 아닙니다!';
         return '🌙 밤입니다. 조용히 기다리세요.';
       case 'day': return '토론 중입니다. 마피아를 찾아내세요.';
       case 'nominate': return '🗳️ 마피아로 의심되는 사람을 클릭해 지목하세요.';
@@ -103,6 +180,10 @@ export default function Game({ s, chat, offset, onLeave }: Props) {
               )}
             </div>
           )}
+
+          {s.phase === 'roles' && <RoleGuide s={s} />}
+          {s.phase === 'night' && <NightFlow s={s} />}
+          {s.phase === 'morning' && <MorningResult s={s} />}
 
           {s.phase === 'over' && (
             <div className="card over-card">
