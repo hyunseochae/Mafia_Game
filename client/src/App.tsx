@@ -1,3 +1,4 @@
+import Scene, { sceneFor } from './Scene';
 import { useEffect, useRef, useState } from 'react';
 import { socket, getToken, setToken } from './socket';
 import type { GameState, Msg } from './types';
@@ -70,9 +71,11 @@ export default function App() {
   else if (state.phase === 'lobby') body = <Lobby s={state} chat={chat} onLeave={leave} notify={notify} />;
   else body = <Game s={state} chat={chat} offset={offset} onLeave={leave} />;
 
-  const night = state?.phase === 'night' || state?.phase === 'roles';
+  const sk = state ? sceneFor(state.phase, state.winner) : null;
+  const night = sk === 'night';
   return (
-    <div className={`app ${night ? 'night' : 'day'}`}>
+    <div className={`app ${night ? 'night' : 'day'} ${sk ?? ''}`}>
+      <Scene k={sk} phase={state?.phase} />
       {!connected && !booting && <div className="conn-banner">연결이 끊어졌습니다. 재접속 중…</div>}
       {body}
       {toast && <div className="toast">{toast}</div>}
