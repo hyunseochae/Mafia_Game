@@ -14,7 +14,7 @@ export default function Lobby({ s, chat, onLeave, notify }: Props) {
   const num = (k: keyof Settings, label: string, min: number, max: number) => (
     <label className="row">
       <span>{label}</span>
-      <input type="number" min={min} max={max} disabled={!isHost} value={st[k] as number}
+      <input type="number" min={min} max={max} step={10} disabled={!isHost} value={st[k] as number}
         onChange={(e) => set({ [k]: Number(e.target.value) })} />
     </label>
   );
@@ -27,6 +27,17 @@ export default function Lobby({ s, chat, onLeave, notify }: Props) {
       </select>
     </label>
   );
+  const opt = (k: 'mediumCount' | 'politicianCount' | 'loverCount', label: string, auto: number, unit: string) => (
+    <label className="row">
+      <span>{label}</span>
+      <select disabled={!isHost} value={st[k]} onChange={(e) => set({ [k]: Number(e.target.value) })}>
+        <option value={-1}>자동 ({auto ? `1${unit}` : '없음'})</option>
+        <option value={0}>없음</option>
+        <option value={1}>1{unit}</option>
+      </select>
+    </label>
+  );
+  const specials = s.plan.mafia + s.plan.police + s.plan.doctor + s.plan.medium + s.plan.politician + s.plan.lover * 2;
   const toggle = (k: 'doctorSelfHeal' | 'doctorNoRepeat' | 'specialsKnow', label: string) => (
     <label className="row">
       <span>{label}</span>
@@ -57,8 +68,9 @@ export default function Lobby({ s, chat, onLeave, notify }: Props) {
             ))}
           </div>
           <p className="muted">
-            직업 배분 예상: 마피아 {s.plan.mafia} · 경찰 {s.plan.police} · 의사 {s.plan.doctor} ·
-            시민 {Math.max(0, n - s.plan.mafia - s.plan.police - s.plan.doctor)}
+            직업 배분 예상: 마피아 {s.plan.mafia} · 경찰 {s.plan.police} · 의사 {s.plan.doctor}
+            {s.plan.medium > 0 && ` · 영매 ${s.plan.medium}`}{s.plan.politician > 0 && ` · 정치인 ${s.plan.politician}`}
+            {s.plan.lover > 0 && ` · 커플 ${s.plan.lover * 2}`} · 시민 {Math.max(0, n - specials)}
           </p>
           {isHost ? (
             <button className="primary" disabled={n < s.minPlayers} onClick={start}>
@@ -87,6 +99,9 @@ export default function Lobby({ s, chat, onLeave, notify }: Props) {
           {count('mafiaCount', '마피아 수', s.plan.mafia, 1)}
           {count('policeCount', '경찰 수', s.plan.police, 0)}
           {count('doctorCount', '의사 수', s.plan.doctor, 0)}
+          {opt('mediumCount', '🔮 영매', s.plan.medium, '명')}
+          {opt('politicianCount', '🎩 정치인', s.plan.politician, '명')}
+          {opt('loverCount', '💕 커플', s.plan.lover, '쌍')}
           {toggle('doctorSelfHeal', '의사 자가 치유 허용')}
           {toggle('doctorNoRepeat', '의사 연속 같은 대상 금지')}
           {toggle('specialsKnow', '같은 직업(경찰/의사)끼리 서로 알림')}

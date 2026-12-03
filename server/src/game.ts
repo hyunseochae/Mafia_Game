@@ -1,11 +1,11 @@
 import { Server, Socket } from 'socket.io';
 import { randomUUID, randomInt } from 'crypto';
 
-export type Role = 'citizen' | 'mafia' | 'police' | 'doctor';
+export type Role = 'citizen' | 'mafia' | 'police' | 'doctor' | 'medium' | 'lover' | 'politician';
 export type Phase =
   | 'lobby' | 'roles' | 'night' | 'morning' | 'day'
   | 'nominate' | 'defense' | 'final' | 'execution' | 'over';
-type Channel = 'all' | 'mafia' | 'ghost' | 'system' | 'private';
+type Channel = 'all' | 'mafia' | 'ghost' | 'lover' | 'seance' | 'system' | 'private';
 
 interface Settings {
   dayTime: number; nightTime: number; voteTime: number; defenseTime: number; finalTime: number;
@@ -16,6 +16,9 @@ interface Settings {
   mafiaCount: number;  // -1 = 자동
   policeCount: number;
   doctorCount: number;
+  mediumCount: number;      // -1 = 자동, 0 = 없음, 1 = 있음
+  politicianCount: number;
+  loverCount: number;       // 커플 쌍 수 (1쌍 = 2명)
 }
 
 interface Player {
@@ -53,6 +56,7 @@ interface Room {
   mafiaVotes: Map<string, string>;
   policeTargets: Map<string, string>;
   doctorTargets: Map<string, string>;
+  seance: Map<string, string>;   // 영매 id → 이번 밤에 부른 유령 id
   nomVotes: Map<string, string | null>;
   nominee: string | null;
   finalVotes: Map<string, boolean>;
@@ -68,18 +72,21 @@ const MIN_PLAYERS = Number(process.env.MIN_PLAYERS) || 5;
 const MAX_PLAYERS = 40;
 const AFK_MS = 90_000;
 const LOBBY_AFK_MS = 60_000;
-const ROLE_KO: Record<Role, string> = { citizen: '시민', mafia: '마피아', police: '경찰', doctor: '의사' };
+const ROLE_KO: Record<Role, string> = {
+  citizen: '시민', mafia: '마피아', police: '경찰', doctor: '의사', medium: '영매', lover: '커플', politician: '정치인',
+};
 
 const DEFAULTS: Settings = {
   dayTime: 120, nightTime: 30, voteTime: 30, defenseTime: 15, finalTime: 15,
   reveal: 'none', doctorSelfHeal: true, doctorNoRepeat: false, specialsKnow: false,
   mafiaCount: -1, policeCount: -1, doctorCount: -1,
+  mediumCount: -1, politicianCount: -1, loverCount: -1,
 };
 
 export function autoCounts(n: number) {
   const mafia = n <= 5 ? 1 : n <= 8 ? 2 : n <= 12 ? 3 : n <= 16 ? 4 : n <= 22 ? 5 : n <= 26 ? 6 : n <= 30 ? 7 : n <= 35 ? 8 : 9;
   const special = n <= 14 ? 1 : n <= 24 ? 2 : n <= 30 ? 3 : 4;
-  return { mafia, police: special, doctor: special };
+  return { mafia, police: special, doctor: special, medium: n >= 8 ? 1 : 0, politician: n >= 10 ? 1 : 0, lover: n >= 12 ? 1 : 0 };
 }
 
 function plan(room: Room) {
@@ -90,7 +97,15 @@ function plan(room: Room) {
     mafia: s.mafiaCount >= 1 ? s.mafiaCount : a.mafia,
     police: s.policeCount >= 0 ? s.policeCount : a.police,
     doctor: s.doctorCount >= 0 ? s.doctorCount : a.doctor,
+    medium: s.mediumCount >= 0 ? s.mediumCount : a.medium,
+    politician: s.politicianCount >= 0 ? s.politicianCount : a.politician,
+    lover: s.loverCount >= 0 ? s.loverCount : a.lover,
   };
+}
+
+type Plan = ReturnType<typeof plan>;
+function planTotal(pl: Plan) {
+  return pl.mafia + pl.police + pl.doctor + pl.medium + pl.politician + pl.lover * 2;
 }
 
 const clamp = (v: unknown, lo: number, hi: number, fallback: number) => {
@@ -135,6 +150,8 @@ export function registerGame(io: Server) {
       case 'system': case 'all': return true;
       case 'mafia': return p.role === 'mafia';
       case 'ghost': return !p.alive;
+      case 'seance': return m.to === p.id || m.fromId === p.id;
+      case 'lover': return p.role === 'lover';
       case 'private': return m.to === p.id;
     }
   }
@@ -144,9 +161,13 @@ export function registerGame(io: Server) {
     if (m.channel === 'system' || m.channel === 'all') io.to(c).emit('chat', m);
     else if (m.channel === 'mafia') io.to(`${c}:mafia`).emit('chat', m);
     else if (m.channel === 'ghost') io.to(`${c}:ghost`).emit('chat', m);
+    else if (m.channel === 'lover') io.to(`${c}:lover`).emit('chat', m);
     else {
-      const p = findP(room, m.to);
-      if (p?.socketId) io.to(p.socketId).emit('chat', m);
+      const ids = m.channel === 'seance' ? [m.to, m.fromId] : [m.to];
+      for (const id of ids) {
+        const p = findP(room, id);
+        if (p?.socketId) io.to(p.socketId).emit('chat', m);
+      }
     }
   }
 
@@ -159,6 +180,11 @@ export function registerGame(io: Server) {
   const sys = (room: Room, text: string, kind: Msg['kind'] = 'info') =>
     addMsg(room, { channel: 'system', text, kind });
 
+  // 대기실 ↔ 게임을 오갈 때 전체 채팅은 이어 간다. 비밀 채널(마피아·연인·유령·교신·개인 통보)만 지운다.
+  function keepPublicChat(room: Room) {
+    room.chat = room.chat.filter((m) => m.channel === 'all' || m.channel === 'system');
+  }
+
   function emitHistory(room: Room, p: Player) {
     if (p.socketId) io.to(p.socketId).emit('chat:history', room.chat.filter((m) => visible(p, m)));
   }
@@ -170,16 +196,34 @@ export function registerGame(io: Server) {
     const inGame = room.phase !== 'lobby';
     const wantMafia = inGame && p.role === 'mafia';
     const wantGhost = inGame && !p.alive;
+    const wantLover = inGame && p.role === 'lover';
     if (wantMafia) s.join(`${room.code}:mafia`); else s.leave(`${room.code}:mafia`);
     if (wantGhost) s.join(`${room.code}:ghost`); else s.leave(`${room.code}:ghost`);
+    if (wantLover) s.join(`${room.code}:lover`); else s.leave(`${room.code}:lover`);
+  }
+
+  // 영매 교신 상대: 영매에게는 부른 유령, 유령에게는 자신을 부른 영매. 밤에만 이어진다.
+  function seancePeer(room: Room, p: Player): Player | undefined {
+    if (room.phase !== 'night') return undefined;
+    if (p.alive) {
+      if (p.role !== 'medium') return undefined;
+      const g = findP(room, room.seance.get(p.id));
+      return g && !g.alive ? g : undefined;
+    }
+    for (const [mid, gid] of room.seance) {
+      const m = findP(room, mid);
+      if (gid === p.id && m?.alive && m.role === 'medium') return m;
+    }
+    return undefined;
   }
 
   function writable(room: Room, p: Player): Channel[] {
     if (room.phase === 'lobby' || room.phase === 'over') return ['all'];
-    if (!p.alive) return ['ghost'];
+    if (!p.alive) return seancePeer(room, p) ? ['ghost', 'seance'] : ['ghost'];
     switch (room.phase) {
       case 'roles': return [];
-      case 'night': return p.role === 'mafia' ? ['mafia'] : [];
+      case 'night':
+        return p.role === 'mafia' ? ['mafia'] : p.role === 'lover' ? ['lover'] : seancePeer(room, p) ? ['seance'] : [];
       case 'defense': return room.nominee === p.id ? ['all'] : [];
       default: return ['all'];
     }
@@ -189,6 +233,7 @@ export function registerGame(io: Server) {
   function canSeeRole(room: Room, p: Player, q: Player): boolean {
     if (!p.role || !q.role) return false;
     if (p.role === 'mafia' && q.role === 'mafia') return true;
+    if (p.role === 'lover' && q.role === 'lover') return true;
     return room.settings.specialsKnow && p.role === q.role && (p.role === 'police' || p.role === 'doctor');
   }
 
@@ -209,6 +254,7 @@ export function registerGame(io: Server) {
       if (p.role === 'mafia') myTarget = room.mafiaVotes.get(p.id) ?? null;
       else if (p.role === 'police') myTarget = room.policeTargets.get(p.id) ?? null;
       else if (p.role === 'doctor') myTarget = room.doctorTargets.get(p.id) ?? null;
+      else if (p.role === 'medium') myTarget = seancePeer(room, p)?.id ?? null;
     }
     const aliveIds = new Set(aliveP(room).map((x) => x.id));
     const count = (s: Set<string>) => [...s].filter((id) => aliveIds.has(id)).length;
@@ -238,6 +284,7 @@ export function registerGame(io: Server) {
       myExtend: room.extendVotes.has(p.id),
       aliveCount: aliveIds.size,
       writable: writable(room, p),
+      seanceWith: seancePeer(room, p)?.id ?? null,
       winner: room.winner,
       nightResult: room.phase === 'morning' ? room.nightResult : null,
       minPlayers: MIN_PLAYERS,
@@ -325,6 +372,9 @@ export function registerGame(io: Server) {
       ...Array(pl.mafia).fill('mafia'),
       ...Array(pl.police).fill('police'),
       ...Array(pl.doctor).fill('doctor'),
+      ...Array(pl.medium).fill('medium'),
+      ...Array(pl.politician).fill('politician'),
+      ...Array(pl.lover * 2).fill('lover'),
     ];
     while (roles.length < n) roles.push('citizen');
     const shuffled = shuffle(roles);
@@ -337,7 +387,7 @@ export function registerGame(io: Server) {
     room.day = 0;
     room.winner = null;
     room.nominee = null;
-    room.chat = [];
+    keepPublicChat(room);
     room.players.forEach((p) => { syncRooms(room, p); emitHistory(room, p); });
     sys(room, '게임이 시작되었습니다. 자신의 직업을 확인하세요.', 'info');
     startPhase(room, 'roles', 15);
@@ -349,6 +399,7 @@ export function registerGame(io: Server) {
     room.mafiaVotes.clear();
     room.policeTargets.clear();
     room.doctorTargets.clear();
+    room.seance.clear();
     room.nomVotes.clear();
     room.finalVotes.clear();
     room.nominee = null;
@@ -358,7 +409,6 @@ export function registerGame(io: Server) {
   }
 
   function resolveNight(room: Room) {
-    const alive = aliveP(room);
     // 마피아 타겟 (다수결, 동률 시 랜덤)
     const tally = new Map<string, number>();
     for (const [voter, target] of room.mafiaVotes) {
@@ -389,10 +439,16 @@ export function registerGame(io: Server) {
     }
     // 사망 판정
     sys(room, '☀️ 아침이 밝았습니다.', 'info');
-    if (victim && !saved.has(victim.id)) {
+    // 커플: 한 명이 습격당하면 살아 있는 연인이 대신 죽는다
+    const partner = victim?.role === 'lover'
+      ? room.players.find((q) => q.role === 'lover' && q.id !== victim!.id && q.alive) : undefined;
+    const dying = partner ?? victim;
+    if (victim && dying && !saved.has(victim.id) && !saved.has(dying.id)) {
       room.nightResult = 'killed';
-      kill(room, victim);
-      sys(room, `밤사이 ${victim.nick}님이 마피아의 습격으로 사망했습니다.${revealText(room, victim)}`, 'death');
+      kill(room, dying);
+      sys(room, partner
+        ? `밤사이 ${dying.nick}님이 연인을 대신해 마피아의 습격으로 사망했습니다.${revealText(room, dying)}`
+        : `밤사이 ${dying.nick}님이 마피아의 습격으로 사망했습니다.${revealText(room, dying)}`, 'death');
     } else if (victim) {
       room.nightResult = 'saved';
       sys(room, '밤사이 의사의 활약으로 아무도 사망하지 않았습니다.', 'good');
@@ -400,7 +456,6 @@ export function registerGame(io: Server) {
       room.nightResult = 'quiet';
       sys(room, '밤사이 아무 일도 일어나지 않았습니다.', 'info');
     }
-    void alive;
     const w = checkWin(room);
     if (w) return endGame(room, w);
     startPhase(room, 'morning', 8);
@@ -421,11 +476,13 @@ export function registerGame(io: Server) {
     startPhase(room, 'nominate', room.settings.voteTime);
   }
 
+  const voteWeight = (p: Player) => (p.role === 'politician' ? 2 : 1);  // 정치인은 2표
+
   function tallyNomination(room: Room) {
     const tally = new Map<string, number>();
     for (const [voter, target] of room.nomVotes) {
       const v = findP(room, voter), t = target ? findP(room, target) : undefined;
-      if (v?.alive && t?.alive) tally.set(t.id, (tally.get(t.id) ?? 0) + 1);
+      if (v?.alive && t?.alive) tally.set(t.id, (tally.get(t.id) ?? 0) + voteWeight(v));
     }
     if (!tally.size) {
       sys(room, '지목된 사람이 없어 처형 없이 밤이 됩니다.', 'info');
@@ -456,9 +513,13 @@ export function registerGame(io: Server) {
     for (const [voter, v] of room.finalVotes) {
       const vp = findP(room, voter);
       if (!vp?.alive || vp.id === room.nominee) continue;
-      if (v) agree++; else disagree++;
+      if (v) agree += voteWeight(vp); else disagree += voteWeight(vp);
     }
-    if (nominee?.alive && agree > disagree) {
+    if (nominee?.alive && agree > disagree && nominee.role === 'politician') {
+      nominee.revealed = 'role';
+      sys(room, `찬성 ${agree} : 반대 ${disagree} — 하지만 ${nominee.nick}님은 정치인입니다! 정치인은 투표로 처형되지 않습니다.`, 'warn');
+      room.nominee = null;
+    } else if (nominee?.alive && agree > disagree) {
       kill(room, nominee);
       sys(room, `찬성 ${agree} : 반대 ${disagree} — ${nominee.nick}님이 처형되었습니다.${revealText(room, nominee)}`, 'death');
       const w = checkWin(room);
@@ -500,7 +561,7 @@ export function registerGame(io: Server) {
     sessions.delete(p.token);
     const s = sockOf(p);
     if (s) {
-      s.leave(room.code); s.leave(`${room.code}:mafia`); s.leave(`${room.code}:ghost`);
+      s.leave(room.code); s.leave(`${room.code}:mafia`); s.leave(`${room.code}:ghost`); s.leave(`${room.code}:lover`);
       s.data = {};
     }
     if (room.hostId === p.id) {
@@ -526,7 +587,7 @@ export function registerGame(io: Server) {
     room.day = 0;
     room.winner = null;
     room.nominee = null;
-    room.chat = [];
+    keepPublicChat(room);
     room.players.forEach((p) => { syncRooms(room, p); emitHistory(room, p); });
     broadcast(room);
   }
@@ -573,7 +634,7 @@ export function registerGame(io: Server) {
       const room: Room = {
         code: genCode(), hostId: p.id, players: [p], settings: { ...DEFAULTS },
         phase: 'lobby', phaseEndsAt: 0, timer: null, day: 0, chat: [], seq: 0,
-        mafiaVotes: new Map(), policeTargets: new Map(), doctorTargets: new Map(),
+        mafiaVotes: new Map(), policeTargets: new Map(), doctorTargets: new Map(), seance: new Map(),
         nomVotes: new Map(), nominee: null, finalVotes: new Map(),
         skipVotes: new Set(), extendVotes: new Set(), extensions: 0,
         winner: null, nightResult: null, createdAt: Date.now(),
@@ -651,6 +712,9 @@ export function registerGame(io: Server) {
       s.mafiaCount = clamp(d.mafiaCount, -1, 14, s.mafiaCount);
       s.policeCount = clamp(d.policeCount, -1, 10, s.policeCount);
       s.doctorCount = clamp(d.doctorCount, -1, 10, s.doctorCount);
+      s.mediumCount = clamp(d.mediumCount, -1, 1, s.mediumCount);
+      s.politicianCount = clamp(d.politicianCount, -1, 1, s.politicianCount);
+      s.loverCount = clamp(d.loverCount, -1, 1, s.loverCount);
       broadcast(c.room);
       done(cb, { ok: true });
     });
@@ -662,7 +726,7 @@ export function registerGame(io: Server) {
       const n = room.players.length;
       if (n < MIN_PLAYERS) return done(cb, { ok: false, error: `최소 ${MIN_PLAYERS}명이 필요합니다.` });
       const pl = plan(room);
-      if (pl.mafia + pl.police + pl.doctor > n) return done(cb, { ok: false, error: '직업 수가 참가 인원보다 많습니다.' });
+      if (planTotal(pl) > n) return done(cb, { ok: false, error: '직업 수가 참가 인원보다 많습니다.' });
       if (pl.mafia * 2 >= n) return done(cb, { ok: false, error: '마피아 수는 전체 인원의 절반 미만이어야 합니다.' });
       startGame(room);
       done(cb, { ok: true });
@@ -678,6 +742,24 @@ export function registerGame(io: Server) {
       const c = ctx(socket);
       if (!c || c.room.phase !== 'night' || !c.p.alive) return done(cb, { ok: false });
       const { room, p } = c;
+      if (p.role === 'medium') {
+        // 영매: 죽은 사람 한 명을 불러 둘이서만 대화한다
+        const prev = findP(room, room.seance.get(p.id));
+        const t = data?.target == null ? undefined : findP(room, String(data.target));
+        if (data?.target != null && (!t || t.alive || !t.connected)) return done(cb, { ok: false, error: '부를 수 없는 대상입니다.' });
+        if (t) room.seance.set(p.id, t.id); else room.seance.delete(p.id);
+        if (t && t.id !== prev?.id) {
+          addMsg(room, { channel: 'private', to: t.id, kind: 'private', text: `🔮 영매 ${p.nick}님이 당신의 영혼을 불렀습니다. "보낼 곳"에서 🔮 교신을 눌러 대화하세요.` });
+          addMsg(room, { channel: 'private', to: p.id, kind: 'private', text: `🔮 ${t.nick}님의 영혼과 연결되었습니다. "보낼 곳"에서 🔮 교신을 눌러 대화하세요.` });
+        }
+        if (prev && prev.id !== t?.id) {
+          addMsg(room, { channel: 'private', to: prev.id, kind: 'private', text: '🔮 영매와의 연결이 끊어졌습니다.' });
+          sendState(room, prev);
+        }
+        if (t) sendState(room, t);
+        sendState(room, p);
+        return done(cb, { ok: true });
+      }
       const map = p.role === 'mafia' ? room.mafiaVotes : p.role === 'police' ? room.policeTargets
         : p.role === 'doctor' ? room.doctorTargets : null;
       if (!map) return done(cb, { ok: false });
@@ -762,7 +844,8 @@ export function registerGame(io: Server) {
       const now = Date.now();
       if (now - p.lastChat < 400) return;
       p.lastChat = now;
-      addMsg(room, { channel, from: p.nick, fromId: p.id, text });
+      const to = channel === 'seance' ? seancePeer(room, p)?.id : undefined;
+      addMsg(room, { channel, from: p.nick, fromId: p.id, text, ...(to ? { to } : {}) });
     });
 
     socket.on('disconnect', () => {
